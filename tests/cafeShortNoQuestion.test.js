@@ -25,7 +25,7 @@ describe('公式: 短く・問いかけで締めない・利用シーンを並�
   });
   test('writePost は公式の長さを prompt に渡す', async () => {
     const anthropic = { messages: { create: jest.fn(async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'ドリンク1杯で時間を気にせず過ごせます。Wi-Fiと電源もあるので、ゆっくり作業できます。ぜひ立ち寄ってみてください。\nタグ: セルフカフェ' }] })) } };
-    await writer.writePost({ type: 'work', dateKey: '2026-11-09', anthropic, persona: personaCafe, banned: [], rand: () => 0.5 });
+    await writer.writePost({ type: 'work', dateKey: '2026-11-09', anthropic, persona: personaCafe, banned: [], rand: () => 0 });
     expect(String(anthropic.messages.create.mock.calls[0][0].messages[0].content)).toMatch(/60〜120字/);
   });
 });
