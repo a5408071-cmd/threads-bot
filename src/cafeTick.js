@@ -41,6 +41,17 @@ function quoteCheck(text) {
   return noStoreCheck(text);
 }
 
+// 名言がスポーツ選手（とくに野球）ばかりになるのを止める（2026-12-06 社長「名言野球多くない？後スポーツ」。11/19〜12/3 の名言 11 本のうち 9 本がスポーツ、うち 6 本が野球）。
+// 名言の回の前置きと 2 行目までを見る。直近 SPORTS_QUOTE_LOOKBACK 本の名言にスポーツが 1 本でもあれば、スポーツの名言は書き直し
+const SPORTS_RE = /野球|安打|本塁打|ホームラン|打席|打者|投手|捕手|試合|連続出場|メジャー|WBC|五輪|オリンピック|金メダル|選手|監督|サッカー|テニス|ゴルフ|ボクシング|マラソン|陸上|水泳|競泳|ラグビー|バスケ|NBA|フィギュア|柔道|相撲|横綱|F1|優勝/;
+const SPORTS_QUOTE_LOOKBACK = 3;
+const isSportsQuote = (text) => SPORTS_RE.test(String(text || '').trim().split('\n').slice(0, 3).join('\n'));
+const recentSportsQuote = (recent = []) => (recent || []).filter((p) => p && p.type === 'quote').slice(0, SPORTS_QUOTE_LOOKBACK).some((p) => isSportsQuote(p.text));
+function sportsQuoteCheck(recent = []) {
+  const blocked = recentSportsQuote(recent);
+  return (text) => (blocked && isSportsQuote(text) ? { ok: false, reason: '直近の名言にスポーツ選手が続いている。今回はスポーツ以外（経営者・科学者・作家・芸術家・冒険家など）の名言にする' } : { ok: true });
+}
+
 function noStoreCheck(text) {
   const s = String(text || '');
   const m = s.match(STORE_NAME_RE) || [...s.matchAll(STATION_RE)].find((x) => x[0].startsWith('「') || !GENERIC_STATION_RE.test(x[0]));
@@ -351,9 +362,10 @@ async function runCafeTick({ env = process.env, store, threads, writer, notify, 
       if (ty === 'quote') {
         // 使った名言は二度と使わない（2026-10-29 見本で孔子・老子が続いた）
         const used = ((await store.getConfig('quotes')) || {}).used || [];
-        facts += `\n名言は日本・海外の偉人、経営者・科学者・発明家・作家・スポーツ選手など幅広く選ぶ（孔子・老子のような定番ばかりにしない）。${used.length ? `\nこれまでに使った名言（同じ言葉は使わない。同じ人も直近 10 個に入っていれば避ける）:\n${used.slice(-QUOTES_IN_PROMPT).map((q) => `- ${q}`).join('\n')}` : ''}`;
+        facts += `\n名言は日本・海外の偉人、経営者・科学者・発明家・作家・画家・音楽家・映画監督・冒険家など幅広く選ぶ（孔子・老子のような定番ばかりにしない）。スポーツ選手（とくに野球）は時々だけにする（2026-12-06 社長「名言野球多くない？後スポーツ」）。${recentSportsQuote(recent) ? '直近の名言にスポーツ選手が入っているので、今回はスポーツ以外の人にする。' : ''}`;
+        facts += `${used.length ? `\nこれまでに使った名言（同じ言葉は使わない。同じ人も直近 10 個に入っていれば避ける）:\n${used.slice(-QUOTES_IN_PROMPT).map((q) => `- ${q}`).join('\n')}` : ''}`;
       }
-      return writer.writePost({ type: ty, recent: recent.map((p) => p.text), dateKey, env, anthropic, photo: picked.photo, persona: personaCafe, facts: withNotes(facts), banned: CAFE_BANNED, check: allChecks(noQuestionCheck, ty === 'quote' ? quoteCheck : noStoreCheck, openingCheck(recent.map((p) => p.text))) });
+      return writer.writePost({ type: ty, recent: recent.map((p) => p.text), dateKey, env, anthropic, photo: picked.photo, persona: personaCafe, facts: withNotes(facts), banned: CAFE_BANNED, check: allChecks(noQuestionCheck, ty === 'quote' ? quoteCheck : noStoreCheck, ty === 'quote' ? sportsQuoteCheck(recent) : null, openingCheck(recent.map((p) => p.text))) });
     };
     let w = await writeGeneral(type);
     // 毎日枠（豆知識・名言）が書けなかったら、その枠は別の型で出す（失敗し続けて 1 日の枠が全部消えるのを防ぐ。レビュー指摘）
@@ -475,4 +487,4 @@ async function runCafeTick({ env = process.env, store, threads, writer, notify, 
   return out;
 }
 
-module.exports = { openingCheck, GUIDE_TYPES, noQuestionCheck, examTagFix, DAILY_TYPES, runCafeTick, pickCafeType, noStoreCheck, quoteCheck, paidCheck, CAFE_WINDOWS, LABEL, CAFE_BANNED };
+module.exports = { sportsQuoteCheck, isSportsQuote, openingCheck, GUIDE_TYPES, noQuestionCheck, examTagFix, DAILY_TYPES, runCafeTick, pickCafeType, noStoreCheck, quoteCheck, paidCheck, CAFE_WINDOWS, LABEL, CAFE_BANNED };
