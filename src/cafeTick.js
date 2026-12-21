@@ -356,7 +356,9 @@ async function runCafeTick({ env = process.env, store, threads, writer, notify, 
     let guide = { allowed: true, due: false };
     try { guide = await guideState(); } catch (e) { console.warn(`[threads] CAFE_GUIDE_STATE_FAILED ${e.message}`); }
     const type = forceType || pickCafeType(recent.map((p) => p.type), Math.random, weights, todayTypes, guide);
-    const picked = await site.pickPhoto({ recentUrls: recent.map((p) => p.storeUrl).filter(Boolean) });
+    // HP が読めなくても写真なしで出す（2026-12-21 社長「入れて」。12/20 から Google Cloud から selfcafe.jp が時間切れで「生成エラー」が続いた）
+    let picked = { url: null, photo: null };
+    try { picked = (await site.pickPhoto({ recentUrls: recent.map((p) => p.storeUrl).filter(Boolean) })) || picked; } catch (e) { console.warn(`[threads] CAFE_PHOTO_PICK_FAILED 写真なしで出す: ${e.message}`); }
     const writeGeneral = async (ty) => {
       let facts = GENERAL_FACTS;
       if (ty === 'quote') {

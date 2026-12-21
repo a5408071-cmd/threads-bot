@@ -685,3 +685,17 @@ describe('告知・既存店の紹介で個室・会議室など有料の設備�
     expect(call.facts).not.toMatch(/個室ブース あり/);
   });
 });
+
+test('HP が読めない（時間切れ）ときは写真なしで出す（2026-12-21 社長。12/20〜 生成エラーが続いた）', async () => {
+  const d = deps();
+  d.site.pickPhoto = jest.fn(async () => { throw new Error('timeout of 20000ms exceeded'); });
+  d.site.pendingAnnouncements = jest.fn(async () => { throw new Error('timeout of 20000ms exceeded'); });
+  await d.store.setToken(TOKEN);
+  const r = await runCafeTick(d);
+  expect(r.posted).toEqual([expect.objectContaining({ mediaId: 'cm1' })]);
+  expect(d.writer.writePost.mock.calls[0][0].photo).toBeNull();
+  const arg = d.threads.publishPost.mock.calls[0][0];
+  expect(arg.imageUrl).toBeUndefined();
+  expect(arg.imageUrls).toBeUndefined();
+  expect(d.notify.owner.mock.calls.some((c) => /出せませんでした/.test(c[0]))).toBe(false);
+});

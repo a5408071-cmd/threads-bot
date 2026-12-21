@@ -23,6 +23,7 @@ const MULTI_PHOTO_MAX = 5; // OPEN 済みの新店の告知で使う写真の枚
 const PAID_LABELS = ['個室ブース', '会議室', '会員専用エリア', 'コピー機'];
 const ROW_KEYS = ['店舗名', '決済方法', '営業時間', '定休日', '席数', '住所', '駐車場', 'アクセス', 'アクセス方法', '有料サービス', 'Coffee'];
 const CACHE_MS = 6 * 60 * 60 * 1000;
+const SITE_DOWN_MS = 5 * 60 * 1000; // サイトにつながらなかったあと、読みに行くのを休む時間（2026-12-21 社長。12/20 から Google Cloud から selfcafe.jp が時間切れ＝1回の投稿で 20 秒×何度も待っていた）
 const NAMES_FAIL_CACHE_MS = 5 * 60 * 1000; // 店舗一覧が読めなかったあと、店名探しを休む時間
 
 function parseStoreList(html) {
@@ -235,10 +236,22 @@ function createCafeSite({ http, rng = Math.random, now = () => Date.now() } = {}
   const setBadPhotos = (list) => { badPhotos = new Set(Array.isArray(list) ? list : []); };
   const client = http || require('axios');
   const cache = new Map();
+  let downAt = null;
+  // つながらない種類のエラー（時間切れ・接続できない）。返事のあるエラー（404・500）は含めない
+  const isUnreachable = (e) => !e.response && (/^(ECONNABORTED|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ERR_CANCELED)$/.test(String(e.code || '')) || /timeout/i.test(String(e.message || '')));
   const getText = async (url) => {
     const hit = cache.get(url);
     if (hit && now() - hit.at < CACHE_MS) return hit.text;
-    const r = await client.get(url, { responseType: 'text', timeout: 20000, headers: { 'User-Agent': 'Mozilla/5.0 (threads-bot)' } });
+    // つながらなかった直後は待たずに失敗にする（返事のあるエラー＝404・500 などは休まない）
+    if (downAt !== null && now() - downAt < SITE_DOWN_MS) throw new Error('selfcafe.jp につながらない（直前に時間切れ。5 分は読みに行かない）');
+    let r;
+    try {
+      r = await client.get(url, { responseType: 'text', timeout: 20000, headers: { 'User-Agent': 'Mozilla/5.0 (threads-bot)' } });
+    } catch (e) {
+      if (isUnreachable(e)) downAt = now();
+      throw e;
+    }
+    downAt = null;
     const text = String(r.data || '');
     cache.set(url, { at: now(), text });
     return text;

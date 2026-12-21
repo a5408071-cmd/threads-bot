@@ -289,3 +289,22 @@ describe('既存店の紹介（2026-11-02 社長「新店舗終わったら既�
     await expect(createCafeSite({ http: bad }).nextShop({ done: [] })).rejects.toThrow();
   });
 });
+
+test('サイトが時間切れのあと 5 分は読みに行かずにすぐ失敗（返事のある 404 では休まない）', async () => {
+  const { createCafeSite } = require('../src/cafeSite');
+  let t = 0;
+  const get = jest.fn(async () => { const e = new Error('timeout of 20000ms exceeded'); throw e; });
+  const site = createCafeSite({ http: { get }, now: () => t });
+  await expect(site.pendingAnnouncements('2026-12-21')).rejects.toThrow();
+  const n = get.mock.calls.length;
+  expect(n).toBe(1); // メディア一覧で時間切れ → 新着一覧は待たずに失敗
+  await expect(site.pendingAnnouncements('2026-12-21')).rejects.toThrow(/5 分は読みに行かない/);
+  expect(get.mock.calls.length).toBe(n);
+  t = 5 * 60 * 1000 + 1;
+  await expect(site.pendingAnnouncements('2026-12-21')).rejects.toThrow();
+  expect(get.mock.calls.length).toBeGreaterThan(n);
+  const get404 = jest.fn(async () => { const e = new Error('404'); e.response = { status: 404 }; throw e; });
+  const s2 = createCafeSite({ http: { get: get404 }, now: () => 0 });
+  await expect(s2.pendingAnnouncements('2026-12-21')).rejects.toThrow('404');
+  await expect(s2.pendingAnnouncements('2026-12-21')).rejects.toThrow('404');
+});
