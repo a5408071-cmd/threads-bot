@@ -137,6 +137,10 @@ function createApp(deps = {}) {
         try { r.cafe = await runCafe('live'); } catch (e) { r.cafe = { ok: false, errors: [`【公式】${e.message}`] }; }
         if (r.cafe && r.cafe.errors && r.cafe.errors.length) r.errors = [...(r.errors || []), ...r.cafe.errors];
       }
+      // selfcafe.jp の見張り（30 分おき。変わったときだけ社長DM）。失敗しても見回りは 500 にしない（2026-12-21 社長「しばらくチェックしておいて」）
+      if (mode === 'live' && !(req.query.post === '1') && (deps.siteWatch || env.K_SERVICE)) { // 本番（Cloud Run）だけ。テストで外へつながない
+        try { const w = await (deps.siteWatch || require('./siteWatch')).runSiteWatch({ store: getCafeStore(), notify: getNotify(), now }); if (w.checked) r.siteWatch = w.state.status; } catch (e) { console.error('[threads] SITE_WATCH_FAILED', e.message); }
+      }
       const errs = (r && r.errors) || [];
       if (errs.length) console.error(`[threads] TICK_ERRORS ${errs.join(' | ')}`);
       res.status(errs.length ? 500 : 200).json(r);
@@ -144,6 +148,16 @@ function createApp(deps = {}) {
       console.error('[threads] TICK_ERROR:', e);
       res.status(500).json({ ok: false, mode, errors: [e.message] });
     }
+  });
+
+  // selfcafe.jp の見張りの今の状態（?check=1 でいま試す。変わっていれば社長DM）
+  app.get('/admin/site-watch', async (req, res) => {
+    if (!gate(req, res)) return;
+    try {
+      const sw = deps.siteWatch || require('./siteWatch');
+      if (req.query.check === '1') return res.json({ ok: true, ...(await sw.runSiteWatch({ store: getCafeStore(), notify: getNotify(), now, force: true })) });
+      res.json({ ok: true, state: (await getCafeStore().getConfig('siteWatch')) || null });
+    } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
   });
 
   // イソ経由の投稿（社長が写真を渡して「Threads に投稿しといて」）。設計書 §7。
