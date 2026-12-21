@@ -138,6 +138,36 @@ function withLink(w) {
 // 付けたリンクの行は次の投稿を書くときに AI へ見せない（真似して URL を書くと書き直しになる）
 const stripLink = (t) => String(t || '').replace(/\n*▶ [^\n]*https?:\/\/\S+\s*$/, '');
 
+// 豆知識の使い回しを止める（2026-12-21 社長「これ前も言ってたよ」。直近 14 本しか見ておらず、コンセントの穴が 12/9・12/15・12/21、人工芝が 4 回など、6 日あけて同じ話が出ていた）
+// 過去の豆知識の書き出しを AI に見せ、書いた文の書き出し 2 行が過去のどれかと似すぎていたら書き直し。
+// 似ている度合いは漢字・カタカナ・英数の 2 文字の組の重なり（Dice）。実データで同じ話は 0.45 以上、違う話は 0.42 以下だった
+const TRIVIA_LOOKBACK = 1000; // 見る投稿の数（全型。豆知識はこの中から拾う）
+const TRIVIA_IN_PROMPT = 150; // AI に見せる過去の豆知識の数（新しい方から）
+const TRIVIA_SIMILAR = 0.45;
+const triviaHead = (text) => String(text || '').trim().split('\n').filter((l) => l.trim()).slice(0, 2).join(' ');
+const triviaGrams = (text) => {
+  const g = new Set();
+  for (const run of triviaHead(text).match(/[一-龥々ァ-ヶーA-Za-z0-9０-９]+/g) || []) for (let i = 0; i + 1 < run.length; i++) g.add(run.slice(i, i + 2));
+  return g;
+};
+function triviaSimilarity(a, b) {
+  const A = triviaGrams(a);
+  const B = triviaGrams(b);
+  if (!A.size || !B.size) return 0;
+  let n = 0;
+  for (const x of A) if (B.has(x)) n++;
+  return (2 * n) / (A.size + B.size);
+}
+function triviaRepeatCheck(pastTexts = []) {
+  const past = (pastTexts || []).filter(Boolean);
+  return (text) => {
+    for (const p of past) {
+      if (triviaSimilarity(text, p) >= TRIVIA_SIMILAR) return { ok: false, reason: `前に出した豆知識と同じ話になっている（「${triviaHead(p).slice(0, 40)}」）。まったく別のジャンル・別の事実にする` };
+    }
+    return { ok: true };
+  };
+}
+
 const GENERAL_FACTS = '今回は特定の店を紹介しない回です。店名・駅名・地名・エリア名は書かない。個室ブース・会議室・会員専用エリア・コピー機は店によって無いので書かない。全店共通の事実（ドリンク 1 杯で時間無制限・Wi-Fi・電源・無人・月額のサブスク）の範囲で書く。写真から店名や場所を書かない。';
 
 // 配分（weights）は毎日の見直し（cafeLearning）が決める。無ければ今までどおり均等＋仕事・勉強 2 倍
@@ -361,13 +391,18 @@ async function runCafeTick({ env = process.env, store, threads, writer, notify, 
     try { picked = (await site.pickPhoto({ recentUrls: recent.map((p) => p.storeUrl).filter(Boolean) })) || picked; } catch (e) { console.warn(`[threads] CAFE_PHOTO_PICK_FAILED 写真なしで出す: ${e.message}`); }
     const writeGeneral = async (ty) => {
       let facts = GENERAL_FACTS;
+      let pastTrivia = [];
+      if (ty === 'trivia') {
+        try { pastTrivia = (await store.recentPosts(TRIVIA_LOOKBACK)).filter((p) => p.type === 'trivia').map((p) => stripLink(p.text)); } catch (e) { console.warn(`[threads] CAFE_TRIVIA_HISTORY_FAILED ${e.message}`); }
+        if (pastTrivia.length) facts += `\nこれまでに出した豆知識（同じ話題・同じ研究・同じ数字は二度と使わない。言い回しを変えても同じ事実ならだめ。まだ出していないジャンルから選ぶ）:\n${pastTrivia.slice(0, TRIVIA_IN_PROMPT).map((t) => `- ${triviaHead(t).slice(0, 70)}`).join('\n')}`;
+      }
       if (ty === 'quote') {
         // 使った名言は二度と使わない（2026-10-29 見本で孔子・老子が続いた）
         const used = ((await store.getConfig('quotes')) || {}).used || [];
         facts += `\n名言は日本・海外の偉人、経営者・科学者・発明家・作家・画家・音楽家・映画監督・冒険家など幅広く選ぶ（孔子・老子のような定番ばかりにしない）。スポーツ選手（とくに野球）は時々だけにする（2026-12-06 社長「名言野球多くない？後スポーツ」）。${recentSportsQuote(recent) ? '直近の名言にスポーツ選手が入っているので、今回はスポーツ以外の人にする。' : ''}`;
         facts += `${used.length ? `\nこれまでに使った名言（同じ言葉は使わない。同じ人も直近 10 個に入っていれば避ける）:\n${used.slice(-QUOTES_IN_PROMPT).map((q) => `- ${q}`).join('\n')}` : ''}`;
       }
-      return writer.writePost({ type: ty, recent: recent.map((p) => p.text), dateKey, env, anthropic, photo: picked.photo, persona: personaCafe, facts: withNotes(facts), banned: CAFE_BANNED, check: allChecks(noQuestionCheck, ty === 'quote' ? quoteCheck : noStoreCheck, ty === 'quote' ? sportsQuoteCheck(recent) : null, openingCheck(recent.map((p) => p.text))) });
+      return writer.writePost({ type: ty, recent: recent.map((p) => p.text), dateKey, env, anthropic, photo: picked.photo, persona: personaCafe, facts: withNotes(facts), banned: CAFE_BANNED, check: allChecks(noQuestionCheck, ty === 'quote' ? quoteCheck : noStoreCheck, ty === 'quote' ? sportsQuoteCheck(recent) : null, ty === 'trivia' ? triviaRepeatCheck(pastTrivia) : null, openingCheck(recent.map((p) => p.text))) });
     };
     let w = await writeGeneral(type);
     // 毎日枠（豆知識・名言）が書けなかったら、その枠は別の型で出す（失敗し続けて 1 日の枠が全部消えるのを防ぐ。レビュー指摘）
@@ -489,4 +524,4 @@ async function runCafeTick({ env = process.env, store, threads, writer, notify, 
   return out;
 }
 
-module.exports = { sportsQuoteCheck, isSportsQuote, openingCheck, GUIDE_TYPES, noQuestionCheck, examTagFix, DAILY_TYPES, runCafeTick, pickCafeType, noStoreCheck, quoteCheck, paidCheck, CAFE_WINDOWS, LABEL, CAFE_BANNED };
+module.exports = { triviaRepeatCheck, triviaSimilarity, sportsQuoteCheck, isSportsQuote, openingCheck, GUIDE_TYPES, noQuestionCheck, examTagFix, DAILY_TYPES, runCafeTick, pickCafeType, noStoreCheck, quoteCheck, paidCheck, CAFE_WINDOWS, LABEL, CAFE_BANNED };
